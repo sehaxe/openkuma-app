@@ -1,0 +1,421 @@
+//! OpenKuma app UI: one view tree shared by desktop and mobile.
+//!
+//! The visual language is the one proven in the HTML prototype: black canvas,
+//! a serif device name, circular controls, a product photo with alpha, a lime
+//! pill for the primary action, and a floating bottom nav. Light theme swaps
+//! the palette and the product colourway, exactly like the prototype.
+
+use gpui::prelude::*;
+use gpui::*;
+use std::path::Path as FsPath;
+use std::sync::Arc;
+
+pub const ACCENT: u32 = 0xc8ff4d;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Device,
+    Sound,
+    Controls,
+    Info,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Theme {
+    Dark,
+    Light,
+}
+
+impl Theme {
+    fn bg(self) -> Rgba {
+        match self {
+            Theme::Dark => rgb(0x000000),
+            Theme::Light => rgb(0xf4f3ef),
+        }
+    }
+    fn surface(self) -> Rgba {
+        match self {
+            Theme::Dark => rgb(0x0b0b0c),
+            Theme::Light => rgb(0xffffff),
+        }
+    }
+    fn ink(self) -> Rgba {
+        match self {
+            Theme::Dark => rgb(0xf4f2ee),
+            Theme::Light => rgb(0x101110),
+        }
+    }
+    fn dim(self) -> Rgba {
+        match self {
+            Theme::Dark => rgb(0x86867f),
+            Theme::Light => rgb(0x5f625c),
+        }
+    }
+    fn line(self) -> Rgba {
+        match self {
+            Theme::Dark => rgba(0xffffff14),
+            Theme::Light => rgba(0x00000018),
+        }
+    }
+}
+
+pub struct OpenKumaApp {
+    pub screen: Screen,
+    pub theme: Theme,
+    pub battery: u8,
+    pub bands: [f32; 5],
+    pub limiter: bool,
+    pub crossfeed: bool,
+}
+
+impl OpenKumaApp {
+    pub fn new(_cx: &mut Context<Self>) -> Self {
+        Self {
+            screen: Screen::Device,
+            theme: Theme::Dark,
+            battery: 84,
+            bands: [0.0; 5],
+            limiter: true,
+            crossfeed: false,
+        }
+    }
+
+    fn set_screen(&mut self, s: Screen, cx: &mut Context<Self>) {
+        self.screen = s;
+        cx.notify();
+    }
+
+    fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        self.theme = match self.theme {
+            Theme::Dark => Theme::Light,
+            Theme::Light => Theme::Dark,
+        };
+        cx.notify();
+    }
+}
+
+pub fn root(cx: &mut App) -> Entity<OpenKumaApp> {
+    cx.new(|cx| OpenKumaApp::new(cx))
+}
+
+fn circle_button(theme: Theme, path: &'static str) -> impl IntoElement {
+    div()
+        .size(px(46.))
+        .rounded_full()
+        .bg(theme.surface())
+        .border_1()
+        .border_color(theme.line())
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(div().text_color(theme.ink()).child(path))
+}
+
+impl Render for OpenKumaApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme;
+        let bg = theme.bg();
+        let ink = theme.ink();
+        let dim = theme.dim();
+
+        let header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(px(24.))
+            .pt(px(22.))
+            .child(
+                div()
+                    .flex()
+                    .items_baseline()
+                    .gap(px(6.))
+                    .text_size(px(34.))
+                    .font_family("Instrument Serif")
+                    .text_color(ink)
+                    .child("My")
+                    .child(div().text_color(dim).child("devices")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .id(ElementId::Name("theme".into()))
+                            .child(circle_button(theme, "◐"))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_theme(cx))),
+                    )
+                    .child(circle_button(theme, "○"))
+                    .child(circle_button(theme, "+")),
+            );
+
+        let hero_img: &'static str = match theme {
+            Theme::Dark => "assets/b2-black.png",
+            Theme::Light => "assets/b2-white.png",
+        };
+
+        let device_screen = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .flex_1()
+            .justify_center()
+            .gap(px(4.))
+            .child(
+                div()
+                    .size(px(310.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        img(ImageSource::Resource(Resource::Path(Arc::from(FsPath::new(
+                            hero_img,
+                        )))))
+                        .object_fit(ObjectFit::Contain)
+                        .w_full()
+                        .h_full(),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(18.))
+                    .text_size(px(27.))
+                    .font_family("Instrument Serif")
+                    .text_color(ink)
+                    .child("Onikuma B2"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(div().size(px(6.)).rounded_full().bg(rgb(ACCENT)))
+                    .child(
+                        div()
+                            .text_size(px(11.))
+                            .font_family("JetBrains Mono")
+                            .text_color(dim)
+                            .child("CONNECTED · RCSP"),
+                    ),
+            )
+            .child(
+                div()
+                    .mt(px(20.))
+                    .flex()
+                    .gap(px(16.))
+                    .text_size(px(11.))
+                    .font_family("JetBrains Mono")
+                    .text_color(dim)
+                    .child(format!("Battery {}%", self.battery))
+                    .child("·")
+                    .child("~21 h left")
+                    .child("·")
+                    .child("FW 0.8.0"),
+            )
+            .child(
+                div()
+                    .mt(px(26.))
+                    .w_full()
+                    .px(px(24.))
+                    .flex()
+                    .gap(px(8.))
+                    .child(tile(theme, "EQ", "Studio"))
+                    .child(tile(theme, "LIMITER", "−0.1 dBFS"))
+                    .child(tile(theme, "GESTURES", "5 set")),
+            );
+
+        let sound_screen = div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .px(px(24.))
+            .pt(px(24.))
+            .flex_1()
+            .child(div().text_size(px(34.)).text_color(ink).child("Sound"))
+            .child(
+                div()
+                    .mt(px(14.))
+                    .flex()
+                    .gap(px(8.))
+                    .children(["Studio", "Bass", "Vocal", "Flat"].map(|name| {
+                        div()
+                            .px(px(14.))
+                            .py(px(9.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme.line())
+                            .bg(theme.surface())
+                            .text_size(px(12.))
+                            .text_color(if name == "Studio" { bg } else { dim })
+                            .when(name == "Studio", |d| d.bg(ink))
+                            .child(name)
+                    })),
+            )
+            .child(
+                div()
+                    .mt(px(10.))
+                    .p(px(16.))
+                    .rounded(px(20.))
+                    .bg(theme.surface())
+                    .border_1()
+                    .border_color(theme.line())
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .child(div().text_size(px(11.)).text_color(dim).child("FIVE-BAND PEQ"))
+                    .child(
+                        div()
+                            .flex()
+                            .items_end()
+                            .gap(px(10.))
+                            .h(px(90.))
+                            .children(self.bands.iter().enumerate().map(|(i, g)| {
+                                let h = (45.0 + g * 3.0).max(6.0);
+                                div()
+                                    .flex_1()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(
+                                        div()
+                                            .w(px(4.))
+                                            .h(px(h))
+                                            .rounded_full()
+                                            .bg(rgb(ACCENT)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(9.))
+                                            .text_color(dim)
+                                            .child(["60", "230", "910", "3.6k", "14k"][i]),
+                                    )
+                            })),
+                    ),
+            )
+            .child(toggle_row(theme, "Limiter", "Ceiling −0.1 dBFS", self.limiter))
+            .child(toggle_row(theme, "Crossfeed", "28% · 700 Hz", self.crossfeed));
+
+        let body = match self.screen {
+            Screen::Device => device_screen.into_any_element(),
+            Screen::Sound => sound_screen.into_any_element(),
+            Screen::Controls => div()
+                .p(px(24.))
+                .text_color(dim)
+                .child("Gesture mapping")
+                .into_any_element(),
+            Screen::Info => div()
+                .p(px(24.))
+                .text_color(dim)
+                .child("Firmware 0.8.0 · verified, not yet booted")
+                .into_any_element(),
+        };
+
+        let pill = div()
+            .flex()
+            .items_center()
+            .gap(px(14.))
+            .px(px(24.))
+            .pb(px(14.))
+            .child(circle_button(theme, "≡"))
+            .child(
+                div()
+                    .flex_1()
+                    .h(px(62.))
+                    .rounded_full()
+                    .bg(rgb(ACCENT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(17.))
+                    .text_color(rgb(0x0a0b06))
+                    .child("Reconnect"),
+            )
+            .child(circle_button(theme, "i"));
+
+        let nav = div()
+            .mx(px(24.))
+            .mb(px(20.))
+            .h(px(58.))
+            .rounded_full()
+            .bg(theme.surface())
+            .border_1()
+            .border_color(theme.line())
+            .flex()
+            .items_center()
+            .justify_around()
+            .children([(Screen::Device, "◉"), (Screen::Sound, "≡"), (Screen::Controls, "◈"), (Screen::Info, "⚙")].map(
+                |(s, icon)| {
+                    let active = self.screen == s;
+                    div()
+                        .size(px(46.))
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(16.))
+                        .when(active, |d| d.bg(rgb(ACCENT)).text_color(rgb(0x0a0b06)))
+                        .when(!active, |d| d.text_color(dim))
+                        .child(icon)
+                        .id(ElementId::Name(format!("nav-{icon}").into()))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_screen(s, cx)))
+                },
+            ));
+
+        div()
+            .size_full()
+            .font_family("Space Grotesk")
+            .bg(bg)
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(body)
+            .child(pill)
+            .child(nav)
+    }
+}
+
+fn toggle_row(theme: Theme, title: &'static str, sub: &'static str, on: bool) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .px(px(24.))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(div().text_size(px(14.)).text_color(theme.ink()).child(title))
+                .child(div().text_size(px(11.)).text_color(theme.dim()).child(sub)),
+        )
+        .child(
+            div()
+                .w(px(42.))
+                .h(px(25.))
+                .rounded_full()
+                .bg(if on { rgba(0xc8ff4d29) } else { theme.surface() })
+                .border_1()
+                .border_color(if on { rgba(0xc8ff4d66) } else { theme.line() }),
+        )
+}
+
+fn tile(theme: Theme, label: &'static str, value: &'static str) -> impl IntoElement {
+    div()
+        .flex_1()
+        .py(px(11.))
+        .px(px(12.))
+        .rounded(px(14.))
+        .bg(theme.surface())
+        .border_1()
+        .border_color(theme.line())
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .text_size(px(9.))
+                .text_color(theme.dim())
+                .child(label),
+        )
+        .child(div().text_size(px(12.)).text_color(theme.ink()).child(value))
+}

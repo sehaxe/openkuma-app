@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/openkuma-core",
+    "crates/openkuma-dsp",
+    "crates/openkuma-ui",
+    "crates/openkuma-desktop",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+gpui = "0.2.2"
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+async-channel = "2"
+rfd = "0.15"
+blake3 = "1"
+
+[patch.crates-io]
+# xattr 0.2.3 breaks on Linux: it aliases ENOATTR to libc::ENOATTR, which does
+# not exist there. The vendored copy uses ENODATA.
+xattr = { path = "vendor/xattr" }

@@ -9,10 +9,35 @@
 
 #![deny(unsafe_code)]
 
+/// The version the device reports, not the version the app was built with.
+/// OpenKuma will keep moving, so nothing may assume 0.8.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Version {
+    pub major: u8,
+    pub minor: u8,
+    pub patch: u8,
+}
+
+impl Version {
+    /// Three bytes, big-endian: the DEV_INFO reply starts with these.
+    pub fn parse(reply: &[u8]) -> Option<Self> {
+        if reply.len() < 3 {
+            return None;
+        }
+        Some(Self { major: reply[0], minor: reply[1], patch: reply[2] })
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Firmware {
-    /// Responded to our opcode with a valid frame.
-    OpenKuma,
+    /// Responded to our opcode; carries the version it reported.
+    OpenKuma(Version),
     /// It is an Onikuma B2 we can talk to over Bluetooth, but the custom
     /// protocol is absent: stock firmware.
     StockOnikuma,
@@ -89,8 +114,10 @@ impl Capabilities {
     /// answered, `None` when it stayed silent or the link failed.
     pub fn detect(probe: Option<&[u8]>) -> Self {
         match probe {
-            Some(frame) if !frame.is_empty() => Self {
-                firmware: Firmware::OpenKuma,
+            // A reply without a version is a device we cannot identify; treat it
+            // as unknown rather than guessing a version for it.
+            Some(frame) if Version::parse(frame).is_some() => Self {
+                firmware: Firmware::OpenKuma(Version::parse(frame).unwrap()),
                 enabled: Feature::ALL.to_vec(),
                 disabled: Vec::new(),
             },
@@ -106,14 +133,23 @@ impl Capabilities {
         self.enabled.contains(&f)
     }
 
-    /// The single line the UI shows above the controls.
-    pub fn banner(&self) -> &'static str {
+    /// The version the device reported, when it reported one.
+    pub fn version(&self) -> Option<Version> {
         match self.firmware {
-            Firmware::OpenKuma => "OpenKuma 0.8.0 · full control",
+            Firmware::OpenKuma(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    /// The single line the UI shows above the controls. The version comes from
+    /// the device, so a future 0.9 or 1.0 needs no app release.
+    pub fn banner(&self) -> String {
+        match self.firmware {
+            Firmware::OpenKuma(v) => format!("OpenKuma {} · full control", v),
             Firmware::StockOnikuma => {
-                "Onikuma B2 detected · stock firmware · flash OpenKuma to unlock"
+                "Onikuma B2 detected · stock firmware · flash OpenKuma to unlock".to_string()
             }
-            Firmware::Unknown => "No headset answering · check the connection",
+            Firmware::Unknown => "No headset answering · check the connection".to_string(),
         }
     }
 
@@ -139,17 +175,27 @@ mod tests {
 
     #[test]
     fn our_firmware_unlocks_everything_it_lists() {
-        let c = Capabilities::detect(Some(&[0x01, 0x02]));
-        assert_eq!(c.firmware, Firmware::OpenKuma);
+        let c = Capabilities::detect(Some(&[0x00, 0x09, 0x02]));
+        assert_eq!(c.firmware, Firmware::OpenKuma(Version { major: 0, minor: 9, patch: 2 }));
         assert!(c.enabled.iter().all(|f| c.is_enabled(*f)));
         assert!(c.disabled.is_empty());
         assert!(!c.needs_flash());
+        assert_eq!(c.banner(), "OpenKuma 0.9.2 · full control");
+        assert_eq!(c.version().unwrap().to_string(), "0.9.2");
     }
 
     #[test]
-    fn an_empty_reply_is_treated_as_stock() {
-        let c = Capabilities::detect(Some(&[]));
-        assert_eq!(c.firmware, Firmware::StockOnikuma);
+    fn an_empty_or_short_reply_is_treated_as_stock() {
+        assert_eq!(Capabilities::detect(Some(&[])).firmware, Firmware::StockOnikuma);
+        // two bytes: a reply, but no version — cannot be identified
+        assert_eq!(Capabilities::detect(Some(&[1, 2])).firmware, Firmware::StockOnikuma);
+    }
+
+    #[test]
+    fn a_future_version_needs_no_app_release() {
+        let c = Capabilities::detect(Some(&[1, 0, 0]));
+        assert!(c.banner().contains("1.0.0"));
+        assert_eq!(c.version().unwrap().major, 1);
     }
 
     #[test]

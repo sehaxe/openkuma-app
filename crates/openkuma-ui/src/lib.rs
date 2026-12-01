@@ -69,6 +69,8 @@ pub struct OpenKumaApp {
     pub crossfeed: bool,
     /// The headset's own settings: read on connect, edited as a draft.
     pub session: Session,
+    /// Scroll position of the main screen.
+    pub scroll: ScrollHandle,
 }
 
 impl OpenKumaApp {
@@ -84,6 +86,7 @@ impl OpenKumaApp {
                 s.connect(None); // no device yet: show what the headset would run
                 s
             },
+            scroll: ScrollHandle::new(),
         }
     }
 
@@ -107,7 +110,7 @@ pub fn root(cx: &mut App) -> Entity<OpenKumaApp> {
 
 fn circle_button(theme: Theme, path: &'static str) -> impl IntoElement {
     div()
-        .size(px(46.))
+        .size(px(52.))
         .rounded_full()
         .bg(theme.surface())
         .border_1()
@@ -161,74 +164,130 @@ impl Render for OpenKumaApp {
             Theme::Light => "assets/b2-white.png",
         };
 
+        let v = self.session.view();
         let device_screen = div()
+            .id(ElementId::Name("main-scroll".into()))
             .flex()
             .flex_col()
-            .items_center()
             .flex_1()
-            .justify_center()
-            .gap(px(4.))
-            .child(
-                div()
-                    .size(px(310.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        img(ImageSource::Resource(Resource::Path(Arc::from(FsPath::new(
-                            hero_img,
-                        )))))
-                        .object_fit(ObjectFit::Contain)
-                        .w_full()
-                        .h_full(),
-                    ),
-            )
-            .child(
-                div()
-                    .mt(px(18.))
-                    .text_size(px(27.))
-                    .font_family("Instrument Serif")
-                    .text_color(ink)
-                    .child("Onikuma B2"),
-            )
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .child(
                 div()
                     .flex()
+                    .flex_col()
                     .items_center()
-                    .gap(px(8.))
-                    .child(div().size(px(6.)).rounded_full().bg(rgb(ACCENT)))
+                    .pt(px(8.))
                     .child(
                         div()
-                            .text_size(px(11.))
-                            .font_family("JetBrains Mono")
-                            .text_color(dim)
-                            .child("CONNECTED · RCSP"),
+                            .size(px(240.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(if FsPath::new(hero_img).exists() {
+                                img(ImageSource::Resource(Resource::Path(Arc::from(FsPath::new(
+                                    hero_img,
+                                )))))
+                                .object_fit(ObjectFit::Contain)
+                                .w_full()
+                                .h_full()
+                                .into_any_element()
+                            } else {
+                                div().size_full().into_any_element()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .mt(px(10.))
+                            .text_size(px(27.))
+                            .font_family("Instrument Serif")
+                            .text_color(ink)
+                            .child("Onikuma B2"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(div().size(px(6.)).rounded_full().bg(rgb(ACCENT)))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .font_family("JetBrains Mono")
+                                    .text_color(dim)
+                                    .child("CONNECTED · RCSP"),
+                            ),
                     ),
             )
             .child(
                 div()
-                    .mt(px(20.))
-                    .flex()
-                    .gap(px(16.))
-                    .text_size(px(11.))
-                    .font_family("JetBrains Mono")
-                    .text_color(dim)
-                    .child(format!("Battery {}%", self.battery))
-                    .child("·")
-                    .child("~21 h left")
-                    .child("·")
-                    .child("FW 0.8.0"),
-            )
-            .child(
-                div()
-                    .mt(px(26.))
-                    .w_full()
                     .px(px(24.))
+                    .mt(px(18.))
                     .flex()
+                    .flex_col()
                     .gap(px(8.))
-                    .child(tile(theme, "EQ", "Studio"))
-                    .child(tile(theme, "LIMITER", "−0.1 dBFS"))
-                    .child(tile(theme, "GESTURES", "5 set")),
+                    .child(setting_row(theme, "Battery", format!("{}% · ~21 h", self.battery)))
+                    .child(setting_row(theme, "Firmware", "0.8.0 · stock".to_string()))
+                    .child(setting_row(
+                        theme,
+                        "EQ",
+                        format!(
+                            "{} bands · {}",
+                            v.bands.len(),
+                            if self.session.is_factory() { "factory" } else { "custom" }
+                        ),
+                    ))
+                    .child(setting_row(
+                        theme,
+                        "Limiter",
+                        if v.limiter_on { "on · −0.1 dBFS".to_string() } else { "off".to_string() },
+                    ))
+                    .child(setting_row(
+                        theme,
+                        "Crossfeed",
+                        if v.crossfeed_mix == 0 {
+                            "off".to_string()
+                        } else {
+                            format!("{}% · {} Hz", v.crossfeed_mix, v.crossfeed_cutoff_hz)
+                        },
+                    ))
+                    .child(setting_row(
+                        theme,
+                        "Loudness",
+                        format!("bass +{} dB · treble +{} dB", v.loudness_bass_db, v.loudness_treble_db),
+                    ))
+                    .child(setting_row(
+                        theme,
+                        "Balance / Mono",
+                        format!("{} dB · mono {}", v.balance_db, if v.mono { "on" } else { "off" }),
+                    ))
+                    .child(setting_row(
+                        theme,
+                        "Gestures",
+                        format!("{} bound", v.gestures.iter().filter(|g| **g != 0).count()),
+                    ))
+                    .child(setting_row(theme, "DRC", if v.drc_on { "on".to_string() } else { "off".to_string() }))
+                    .child(
+                        div()
+                            .id(ElementId::Name("reset-all".into()))
+                            .mt(px(4.))
+                            .py(px(12.))
+                            .rounded(px(12.))
+                            .border_1()
+                            .border_color(theme.line())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.))
+                            .text_color(ink)
+                            .child("Reset to factory")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.session.reset_to_defaults();
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().h(px(16.))),
             );
 
         let bands = self.session.view().bands;
@@ -314,7 +373,7 @@ impl Render for OpenKumaApp {
                             .child(
                                 div()
                                     .id(ElementId::Name(format!("minus-{i}").into()))
-                                    .size(px(28.))
+                                    .size(px(44.))
                                     .rounded_full()
                                     .border_1()
                                     .border_color(theme.line())
@@ -334,7 +393,7 @@ impl Render for OpenKumaApp {
                             .child(
                                 div()
                                     .id(ElementId::Name(format!("plus-{i}").into()))
-                                    .size(px(28.))
+                                    .size(px(44.))
                                     .rounded_full()
                                     .border_1()
                                     .border_color(theme.line())
@@ -395,6 +454,7 @@ impl Render for OpenKumaApp {
             .mx(px(24.))
             .mb(px(20.))
             .h(px(58.))
+            .flex_shrink_0()
             .rounded_full()
             // gpui 0.3.12 has no backdrop blur and no custom shaders, so the glass
             // is built the way native apps fake it: a translucent fill, a hairline
@@ -489,4 +549,30 @@ fn tile(theme: Theme, label: &'static str, value: &'static str) -> impl IntoElem
                 .child(label),
         )
         .child(div().text_size(px(12.)).text_color(theme.ink()).child(value))
+}
+
+fn setting_row(theme: Theme, label: &'static str, value: String) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .px(px(14.))
+        .py(px(12.))
+        .rounded(px(12.))
+        .bg(theme.surface())
+        .border_1()
+        .border_color(theme.line())
+        .child(
+            div()
+                .text_size(px(12.))
+                .font_family("JetBrains Mono")
+                .text_color(theme.dim())
+                .child(label),
+        )
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(theme.ink())
+                .child(value),
+        )
 }

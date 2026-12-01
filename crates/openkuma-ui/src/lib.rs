@@ -75,7 +75,15 @@ pub struct OpenKumaApp {
 }
 
 impl OpenKumaApp {
-    pub fn new(_cx: &mut Context<Self>) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        // Register once per process; a second call would duplicate faces.
+        if !REGISTERED.with(|r| r.replace(true)) {
+            let fonts = FONTS
+                .iter()
+                .map(|bytes| std::borrow::Cow::Borrowed(*bytes))
+                .collect::<Vec<_>>();
+            let _ = cx.text_system().add_fonts(fonts);
+        }
         Self {
             screen: Screen::Device,
             theme: Theme::Dark,
@@ -104,6 +112,18 @@ impl OpenKumaApp {
         cx.notify();
     }
 }
+
+/// The three faces the design uses, embedded so the app looks the same on a
+/// phone with none of them installed.
+thread_local! {
+    static REGISTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub const FONTS: [&[u8]; 3] = [
+    include_bytes!("../InstrumentSerif-Regular.ttf"),
+    include_bytes!("../SpaceGrotesk.ttf"),
+    include_bytes!("../JetBrainsMono.ttf"),
+];
 
 pub fn root(cx: &mut App) -> Entity<OpenKumaApp> {
     cx.new(|cx| OpenKumaApp::new(cx))

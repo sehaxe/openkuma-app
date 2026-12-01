@@ -7,6 +7,8 @@
 
 use gpui::prelude::*;
 use gpui::*;
+use openkuma_core::capabilities::Capabilities;
+use openkuma_core::capabilities::Firmware;
 use openkuma_core::session::Session;
 use openkuma_core::settings::Band;
 use std::path::Path as FsPath;
@@ -72,6 +74,10 @@ pub struct OpenKumaApp {
     pub session: Session,
     /// Scroll position of the main screen.
     pub scroll: ScrollHandle,
+    /// Decoded product photo, built once at startup.
+    pub hero: Arc<Image>,
+    /// What the headset told us it can do. Nothing, until it answers.
+    pub caps: Capabilities,
 }
 
 impl OpenKumaApp {
@@ -96,6 +102,8 @@ impl OpenKumaApp {
                 s
             },
             scroll: ScrollHandle::new(),
+            hero: Arc::new(Image::from_bytes(ImageFormat::Png, HERO.to_vec())),
+            caps: Capabilities::disconnected(),
         }
     }
 
@@ -118,6 +126,10 @@ impl OpenKumaApp {
 thread_local! {
     static REGISTERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+
+/// The product photo travels in the binary: an APK has no working directory,
+/// so a file path is always empty on the phone.
+pub const HERO: &[u8] = include_bytes!("../b2-black.png");
 
 pub const FONTS: [&[u8]; 3] = [
     include_bytes!("../InstrumentSerif-Regular.ttf"),
@@ -154,7 +166,7 @@ impl Render for OpenKumaApp {
             .items_center()
             .justify_between()
             .px(px(24.))
-            .pt(px(22.))
+            .pt(px(48.))
             .child(
                 div()
                     .flex()
@@ -186,6 +198,8 @@ impl Render for OpenKumaApp {
         };
 
         let v = self.session.view();
+        // Everything scrolls together: the settings must not push the bar off
+        // the bottom of a phone screen.
         let device_screen = div()
             .id(ElementId::Name("main-scroll".into()))
             .flex()
@@ -199,28 +213,29 @@ impl Render for OpenKumaApp {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .pt(px(8.))
+                    .pt(px(4.))
                     .child(
                         div()
-                            .size(px(240.))
+                            .size(px(230.))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(if FsPath::new(hero_img).exists() {
-                                img(ImageSource::Resource(Resource::Path(Arc::from(FsPath::new(
-                                    hero_img,
-                                )))))
+                            .child(
+                                img(if FsPath::new(hero_img).exists() {
+                                    ImageSource::Resource(Resource::Path(Arc::from(FsPath::new(
+                                        hero_img,
+                                    ))))
+                                } else {
+                                    ImageSource::Image(self.hero.clone())
+                                })
                                 .object_fit(ObjectFit::Contain)
                                 .w_full()
-                                .h_full()
-                                .into_any_element()
-                            } else {
-                                div().size_full().into_any_element()
-                            }),
+                                .h_full(),
+                            ),
                     )
                     .child(
                         div()
-                            .mt(px(10.))
+                            .mt(px(8.))
                             .text_size(px(27.))
                             .font_family("Instrument Serif")
                             .text_color(ink)
@@ -236,79 +251,99 @@ impl Render for OpenKumaApp {
                                 div()
                                     .text_size(px(11.))
                                     .font_family("JetBrains Mono")
-                                    .text_color(dim)
-                                    .child("CONNECTED · RCSP"),
+                                    .text_color(match self.caps.firmware {
+                                        Firmware::OpenKuma(_) => rgb(ACCENT),
+                                        _ => dim,
+                                    })
+                                    .child(self.caps.banner()),
                             ),
-                    ),
-            )
-            .child(
-                div()
-                    .px(px(24.))
-                    .mt(px(18.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(setting_row(theme, "Battery", format!("{}% · ~21 h", self.battery)))
-                    .child(setting_row(theme, "Firmware", "0.8.0 · stock".to_string()))
-                    .child(setting_row(
-                        theme,
-                        "EQ",
-                        format!(
-                            "{} bands · {}",
-                            v.bands.len(),
-                            if self.session.is_factory() { "factory" } else { "custom" }
-                        ),
-                    ))
-                    .child(setting_row(
-                        theme,
-                        "Limiter",
-                        if v.limiter_on { "on · −0.1 dBFS".to_string() } else { "off".to_string() },
-                    ))
-                    .child(setting_row(
-                        theme,
-                        "Crossfeed",
-                        if v.crossfeed_mix == 0 {
-                            "off".to_string()
-                        } else {
-                            format!("{}% · {} Hz", v.crossfeed_mix, v.crossfeed_cutoff_hz)
-                        },
-                    ))
-                    .child(setting_row(
-                        theme,
-                        "Loudness",
-                        format!("bass +{} dB · treble +{} dB", v.loudness_bass_db, v.loudness_treble_db),
-                    ))
-                    .child(setting_row(
-                        theme,
-                        "Balance / Mono",
-                        format!("{} dB · mono {}", v.balance_db, if v.mono { "on" } else { "off" }),
-                    ))
-                    .child(setting_row(
-                        theme,
-                        "Gestures",
-                        format!("{} bound", v.gestures.iter().filter(|g| **g != 0).count()),
-                    ))
-                    .child(setting_row(theme, "DRC", if v.drc_on { "on".to_string() } else { "off".to_string() }))
+                    )
                     .child(
                         div()
-                            .id(ElementId::Name("reset-all".into()))
-                            .mt(px(4.))
-                            .py(px(12.))
-                            .rounded(px(12.))
-                            .border_1()
-                            .border_color(theme.line())
+                            .w_full()
+                            .px(px(24.))
+                            .mt(px(16.))
                             .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(13.))
-                            .text_color(ink)
-                            .child("Reset to factory")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.session.reset_to_defaults();
-                                cx.notify();
-                            })),
-                    )
-                    .child(div().h(px(16.))),
+                            .flex_col()
+                            .gap(px(8.))
+                            .child(setting_row(
+                                theme,
+                                "Battery",
+                                if matches!(self.caps.firmware, Firmware::Unknown) {
+                                    "—".to_string()
+                                } else {
+                                    format!("{}% · ~21 h", self.battery)
+                                },
+                            ))
+                            .child(setting_row(
+                                theme,
+                                "Firmware",
+                                match self.caps.version() {
+                                    Some(v) => format!("OpenKuma {}", v),
+                                    None => "not answering".to_string(),
+                                },
+                            ))
+                            .child(setting_row(
+                                theme,
+                                "EQ",
+                                format!(
+                                    "{} bands · {}",
+                                    v.bands.len(),
+                                    if self.session.is_factory() { "factory" } else { "custom" }
+                                ),
+                            ))
+                            .child(setting_row(
+                                theme,
+                                "Limiter",
+                                if v.limiter_on { "on · −0.1 dBFS".to_string() } else { "off".to_string() },
+                            ))
+                            .child(setting_row(
+                                theme,
+                                "Crossfeed",
+                                if v.crossfeed_mix == 0 {
+                                    "off".to_string()
+                                } else {
+                                    format!("{}% · {} Hz", v.crossfeed_mix, v.crossfeed_cutoff_hz)
+                                },
+                            ))
+                            .child(setting_row(
+                                theme,
+                                "Loudness",
+                                format!("bass +{} dB · treble +{} dB", v.loudness_bass_db, v.loudness_treble_db),
+                            ))
+                            .child(setting_row(
+                                theme,
+                                "Balance / Mono",
+                                format!("{} dB · mono {}", v.balance_db, if v.mono { "on" } else { "off" }),
+                            ))
+                            .child(setting_row(
+                                theme,
+                                "Gestures",
+                                format!("{} bound", v.gestures.iter().filter(|g| **g != 0).count()),
+                            ))
+                            .child(setting_row(theme, "DRC", if v.drc_on { "on".to_string() } else { "off".to_string() }))
+                            .child(
+                                div()
+                                    .id(ElementId::Name("reset-all".into()))
+                                    .mt(px(4.))
+                                    .py(px(12.))
+                                    .rounded(px(12.))
+                                    .border_1()
+                                    .border_color(theme.line())
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(13.))
+                                    .text_color(ink)
+                                    .child("Reset to factory")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.session.reset_to_defaults();
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(div().h(px(190.)))
+                            .opacity(if self.caps.is_enabled(openkuma_core::capabilities::Feature::Eq) { 1.0 } else { 0.45 }),
+                    ),
             );
 
         let bands = self.session.view().bands;
@@ -493,8 +528,8 @@ impl Render for OpenKumaApp {
                 BoxShadow::new(px(0.), px(-18.), rgba(0x00000066).into()).blur_radius(px(40.)),
             ])
             .bg(match theme {
-                Theme::Dark => rgba(0x18181bcc),
-                Theme::Light => rgba(0xffffffe6),
+                Theme::Dark => rgb(0x16161a),
+                Theme::Light => rgb(0xf7f6f2),
             })
             .border_1()
             .border_color(match theme {
@@ -537,14 +572,30 @@ impl Render for OpenKumaApp {
 
         div()
             .size_full()
+            .overflow_hidden()
             .font_family("Space Grotesk")
             .bg(bg)
             .flex()
             .flex_col()
             .child(header)
             .child(body)
-            .child(pill)
-            .child(nav)
+            // Pinned to the window: the bar must never be pushed off by content.
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom(px(86.))
+                    .child(pill),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(24.))
+                    .right(px(24.))
+                    .bottom(px(18.))
+                    .child(nav),
+            )
     }
 }
 

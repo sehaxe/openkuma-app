@@ -129,6 +129,16 @@ impl Capabilities {
         }
     }
 
+    /// Nothing has answered yet. Every feature is off until the headset proves
+    /// it supports it, so the UI cannot claim a capability it never saw.
+    pub fn disconnected() -> Self {
+        Self {
+            firmware: Firmware::Unknown,
+            enabled: Vec::new(),
+            disabled: Feature::ALL.to_vec(),
+        }
+    }
+
     pub fn is_enabled(&self, f: Feature) -> bool {
         self.enabled.contains(&f)
     }

@@ -9,3 +9,5 @@ pub use eq::*;
 pub mod settings;
 
 pub mod session;
+
+pub mod capabilities;

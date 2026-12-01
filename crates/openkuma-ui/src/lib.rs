@@ -10,6 +10,7 @@ use gpui::*;
 use openkuma_core::session::Session;
 use openkuma_core::settings::Band;
 use std::path::Path as FsPath;
+use std::time::Duration;
 use std::sync::Arc;
 
 pub const ACCENT: u32 = 0xc8ff4d;
@@ -413,6 +414,14 @@ impl Render for OpenKumaApp {
                     )
             }));
 
+        // Each screen gets its own animation id, so switching restarts the fade
+        // and slide instead of silently reusing a finished timeline.
+        let screen_id = match self.screen {
+            Screen::Device => "screen-device",
+            Screen::Sound => "screen-sound",
+            Screen::Controls => "screen-controls",
+            Screen::Info => "screen-info",
+        };
         let body = match self.screen {
             Screen::Device => device_screen.into_any_element(),
             Screen::Sound => sound_screen.into_any_element(),
@@ -492,6 +501,19 @@ impl Render for OpenKumaApp {
                         .on_click(cx.listener(move |this, _, _, cx| this.set_screen(s, cx)))
                 },
             ));
+
+        let body = body.with_animation(
+            ElementId::Name(screen_id.into()),
+            Animation::new(Duration::from_millis(240)),
+            |el, t| {
+                div()
+                    .size_full()
+                    .opacity(t)
+                    .mt(px((1.0 - t) * 8.0))
+                    .child(el)
+                    .into_any_element()
+            },
+        );
 
         div()
             .size_full()

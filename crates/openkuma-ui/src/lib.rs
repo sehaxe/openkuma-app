@@ -7,6 +7,8 @@
 
 use gpui::prelude::*;
 use gpui::*;
+use openkuma_core::session::Session;
+use openkuma_core::settings::Band;
 use std::path::Path as FsPath;
 use std::sync::Arc;
 
@@ -63,9 +65,10 @@ pub struct OpenKumaApp {
     pub screen: Screen,
     pub theme: Theme,
     pub battery: u8,
-    pub bands: [f32; 5],
     pub limiter: bool,
     pub crossfeed: bool,
+    /// The headset's own settings: read on connect, edited as a draft.
+    pub session: Session,
 }
 
 impl OpenKumaApp {
@@ -74,9 +77,13 @@ impl OpenKumaApp {
             screen: Screen::Device,
             theme: Theme::Dark,
             battery: 84,
-            bands: [0.0; 5],
             limiter: true,
             crossfeed: false,
+            session: {
+                let mut s = Session::new();
+                s.connect(None); // no device yet: show what the headset would run
+                s
+            },
         }
     }
 
@@ -224,77 +231,128 @@ impl Render for OpenKumaApp {
                     .child(tile(theme, "GESTURES", "5 set")),
             );
 
+        let bands = self.session.view().bands;
         let sound_screen = div()
             .flex()
             .flex_col()
-            .gap(px(10.))
+            .gap(px(8.))
             .px(px(24.))
             .pt(px(24.))
             .flex_1()
-            .child(div().text_size(px(34.)).text_color(ink).child("Sound"))
+            .child(div().text_size(px(34.)).font_family("Instrument Serif").text_color(ink).child("Sound"))
             .child(
                 div()
-                    .mt(px(14.))
+                    .mt(px(6.))
                     .flex()
-                    .gap(px(8.))
-                    .children(["Studio", "Bass", "Vocal", "Flat"].map(|name| {
+                    .items_center()
+                    .justify_between()
+                    .child(
                         div()
-                            .px(px(14.))
-                            .py(px(9.))
+                            .text_size(px(11.))
+                            .font_family("JetBrains Mono")
+                            .text_color(dim)
+                            .child(format!(
+                                "{} · {}",
+                                if self.session.is_dirty() { "EDITED" } else { "ON DEVICE" },
+                                if self.session.is_factory() { "FACTORY" } else { "CUSTOM" }
+                            )),
+                    )
+                    .child(
+                        div()
+                            .id(ElementId::Name("reset".into()))
+                            .px(px(12.))
+                            .py(px(7.))
                             .rounded_full()
                             .border_1()
                             .border_color(theme.line())
-                            .bg(theme.surface())
-                            .text_size(px(12.))
-                            .text_color(if name == "Studio" { bg } else { dim })
-                            .when(name == "Studio", |d| d.bg(ink))
-                            .child(name)
-                    })),
-            )
-            .child(
-                div()
-                    .mt(px(10.))
-                    .p(px(16.))
-                    .rounded(px(20.))
-                    .bg(theme.surface())
-                    .border_1()
-                    .border_color(theme.line())
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(div().text_size(px(11.)).text_color(dim).child("FIVE-BAND PEQ"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_end()
-                            .gap(px(10.))
-                            .h(px(90.))
-                            .children(self.bands.iter().enumerate().map(|(i, g)| {
-                                let h = (45.0 + g * 3.0).max(6.0);
-                                div()
-                                    .flex_1()
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .child(
-                                        div()
-                                            .w(px(4.))
-                                            .h(px(h))
-                                            .rounded_full()
-                                            .bg(rgb(ACCENT)),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(9.))
-                                            .text_color(dim)
-                                            .child(["60", "230", "910", "3.6k", "14k"][i]),
-                                    )
+                            .text_size(px(11.))
+                            .text_color(ink)
+                            .child("Reset")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.session.reset_to_defaults();
+                                cx.notify();
                             })),
                     ),
             )
-            .child(toggle_row(theme, "Limiter", "Ceiling −0.1 dBFS", self.limiter))
-            .child(toggle_row(theme, "Crossfeed", "28% · 700 Hz", self.crossfeed));
+            .children(bands.iter().enumerate().map(|(i, b)| {
+                let gain = b.gain_db();
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(12.))
+                    .py(px(9.))
+                    .rounded(px(12.))
+                    .bg(theme.surface())
+                    .border_1()
+                    .border_color(theme.line())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .w(px(46.))
+                                    .text_size(px(11.))
+                                    .font_family("JetBrains Mono")
+                                    .text_color(dim)
+                                    .child(format!("{} Hz", b.freq)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(14.))
+                                    .font_family("JetBrains Mono")
+                                    .text_color(if gain.abs() > 0.05 { rgb(ACCENT) } else { dim })
+                                    .child(format!("{:+.1} dB", gain)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .id(ElementId::Name(format!("minus-{i}").into()))
+                                    .size(px(28.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(theme.line())
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(ink)
+                                    .child("−")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.session.edit(|st| {
+                                            let g = st.bands[i].gain_x10 - 5;
+                                            st.bands[i].gain_x10 = g;
+                                        });
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id(ElementId::Name(format!("plus-{i}").into()))
+                                    .size(px(28.))
+                                    .rounded_full()
+                                    .border_1()
+                                    .border_color(theme.line())
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_color(ink)
+                                    .child("+")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.session.edit(|st| {
+                                            let g = st.bands[i].gain_x10 + 5;
+                                            st.bands[i].gain_x10 = g;
+                                        });
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+            }));
 
         let body = match self.screen {
             Screen::Device => device_screen.into_any_element(),

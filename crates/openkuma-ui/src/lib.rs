@@ -338,9 +338,22 @@ impl Render for OpenKumaApp {
             .mb(px(20.))
             .h(px(58.))
             .rounded_full()
-            .bg(theme.surface())
+            // gpui 0.3.12 has no backdrop blur and no custom shaders, so the glass
+            // is built the way native apps fake it: a translucent fill, a hairline
+            // of light on the top edge, and a soft drop shadow underneath.
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(1.), rgba(0xffffff2e).into()).blur_radius(px(0.5)).inset(),
+                BoxShadow::new(px(0.), px(-18.), rgba(0x00000066).into()).blur_radius(px(40.)),
+            ])
+            .bg(match theme {
+                Theme::Dark => rgba(0x18181bcc),
+                Theme::Light => rgba(0xffffffe6),
+            })
             .border_1()
-            .border_color(theme.line())
+            .border_color(match theme {
+                Theme::Dark => rgba(0xffffff26),
+                Theme::Light => rgba(0x00000014),
+            })
             .flex()
             .items_center()
             .justify_around()
